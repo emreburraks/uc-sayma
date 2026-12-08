@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uç Sayma</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --mute:#667085; --line:#dfe3ea; --acc:#2f5bea; --ok:#12805c; --nok:#c4321f; --warn:#b26a00; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:2px 0 0; color:var(--mute); font-size:13px; }
+  main { max-width:1200px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; }
+  label { font-size:13px; color:var(--mute); display:flex; gap:6px; align-items:center; }
+  input[type=number], input[type=text], input[type=password] { padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; color:var(--ink); background:#fff; }
+  input[type=number] { width:80px; }
+  input[type=range] { width:150px; }
+  button { padding:7px 12px; border:1px solid var(--acc); background:var(--acc); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  button.sec { background:#fff; color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid4 { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+  figure { margin:0; }
+  figcaption { font-size:12px; color:var(--mute); margin-bottom:4px; }
+  canvas { width:100%; height:auto; border:1px solid var(--line); border-radius:6px; background:#eee; display:block; }
+  .result { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .kpi small { color:var(--mute); display:block; font-size:12px; }
+  .kpi b { font-size:22px; }
+  .ok { color:var(--ok); } .nok { color:var(--nok); } .warn { color:var(--warn); }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { border:1px solid var(--line); padding:5px 8px; text-align:center; }
+  th { background:#eef1f7; }
+  td.l { text-align:left; }
+  .msg { font-size:13px; color:var(--mute); min-height:18px; }
+  .hint { font-size:12px; color:var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Uç Sayma Uygulaması</h1>
+  <p>MAK4451 · Ödev 5 · Senaryo B (Sayma) · Gri tonlama → eşikleme → bağlantılı bileşen sayma + Gemini ile ikinci sayım</p>
+</header>
+<main>
+
+  <section class="card">
+    <h2>1. Fotoğraf ve ayarlar</h2>
+    <div class="row">
+      <input type="file" id="file" accept="image/*">
+      <label>Beklenen adet <input type="number" id="expected" min="0" value="20"></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label>Eşik <input type="range" id="thr" min="0" max="255" value="128"><b id="thrV">128</b></label>
+      <button class="sec" id="otsuBtn" type="button">Otomatik (Otsu)</button>
+      <label>Min. alan (px) <input type="range" id="minA" min="1" max="500" value="15"><b id="minAV">15</b></label>
+      <label><input type="checkbox" id="dark" checked> Nesneler koyu, zemin açık</label>
+      <label><input type="checkbox" id="blur" checked> Hafif yumuşatma</label>
+      <label><input type="checkbox" id="border"> Kenara değen parçaları sayma</label>
+      <label><input type="checkbox" id="corr"> Birleşik parça düzeltmesi</label>
+    </div>
+    <p class="hint">Görüntü işleme tamamen tarayıcıda çalışır. Fotoğraf işleme için en uzun kenar 1200 px'e küçültülür.</p>
+  </section>
+
+  <section class="card">
+    <h2>2. İşleme adımları</h2>
+    <div class="grid4">
+      <figure><figcaption>Orijinal</figcaption><canvas id="src"></canvas></figure>
+      <figure><figcaption>Gri tonlama</figcaption><canvas id="gray"></canvas></figure>
+      <figure><figcaption>Eşiklenmiş (ikili)</figcaption><canvas id="bin"></canvas></figure>
+      <figure><figcaption>Sonuç (numaralı bileşenler)</figcaption><canvas id="out"></canvas></figure>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Sonuç paneli (JavaScript yöntemi)</h2>
+    <div class="result">
+      <div class="kpi"><small>Beklenen</small><b id="rExp">–</b></div>
+      <div class="kpi"><small>Sayılan (ham bileşen)</small><b id="rRaw">–</b></div>
+      <div class="kpi"><small>Düzeltmeli tahmin</small><b id="rCor">–</b></div>
+      <div class="kpi"><small>Fark (sayılan − beklenen)</small><b id="rDiff">–</b></div>
+      <div class="kpi"><small>Karar</small><b id="rDec">–</b></div>
+    </div>
+    <p class="msg" id="rInfo"></p>
+  </section>
+
+  <section class="card">
+    <h2>4. Gemini API ile ikinci sayım</h2>
+    <div class="row">
+      <label>API anahtarı <input type="password" id="key" placeholder="Anahtarı buraya yapıştır" autocomplete="off" size="34"></label>
+      <label>Model <input type="text" id="model" value="gemini-2.5-flash" size="20"></label>
+      <button id="askBtn" type="button" disabled>Gemini'ye sor</button>
+    </div>
+    <p class="hint">Anahtar yalnızca sayfa açıkken bellekte tutulur; koda gömülmez, kaydedilmez.</p>
+    <div class="result" style="margin-top:8px">
+      <div class="kpi"><small>Gemini sayısı</small><b id="gCnt">–</b></div>
+      <div class="kpi"><small>JS ile fark</small><b id="gDiff">–</b></div>
+      <div class="kpi"><small>İki yöntem</small><b id="gAgree">–</b></div>
+    </div>
+    <p class="msg" id="gInfo"></p>
+  </section>
+
+  <section class="card">
+    <h2>5. Test tablosu (doğruluk)</h2>
+    <div class="row">
+      <button id="addBtn" type="button" disabled>Bu fotoğrafı tabloya ekle</button>
+      <button class="sec" id="csvBtn" type="button">CSV indir</button>
+      <button class="sec" id="clrBtn" type="button">Tabloyu temizle</button>
+    </div>
+    <p class="hint">Ekleme yapmadan önce Gemini sayısını da almış olman gerekir (isteğe bağlı). “Doğru” = sayılan adet beklenene eşit.</p>
+    <div style="overflow-x:auto">
+      <table id="tbl">
+        <thead><tr><th>#</th><th>Dosya</th><th>Beklenen</th><th>JS</th><th>JS doğru</th><th>Gemini</th><th>Gemini doğru</th><th>Uyum</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="msg" id="acc"></p>
+  </section>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const MAXDIM = 1200;
+let W = 0, H = 0, gray = null, fileName = '';
+let jsCount = null, gemCount = null, rows = [];
+
+/* ---------- Yükleme ---------- */
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  fileName = f.name;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, MAXDIM / Math.max(im.width, im.height));
+    W = Math.round(im.width * s); H = Math.round(im.height * s);
+    const c = $('src'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(im, 0, 0, W, H);
+    URL.revokeObjectURL(url);
+    gemCount = null; resetGemini();
+    $('askBtn').disabled = false;
+    toGray(); autoThreshold(); run();
+  };
+  im.onerror = () => { $('rInfo').textContent = 'Görüntü açılamadı.'; };
+  im.src = url;
+});
+
+/* ---------- Gri tonlama ---------- */
+function toGray() {
+  const d = $('src').getContext('2d').getImageData(0, 0, W, H).data;
+  gray = new Uint8ClampedArray(W * H);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++)
+    gray[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+}
+function boxBlur(g) {
+  const o = new Uint8ClampedArray(g.length);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < W && ny < H) { s += g[ny * W + nx]; n++; }
+    }
+    o[y * W + x] = s / n;
+  }
+  return o;
+}
+function currentGray() { return $('blur').checked ? boxBlur(gray) : gray; }
+
+/* ---------- Otsu ---------- */
+function otsu(g) {
+  const h = new Array(256).fill(0);
+  for (let i = 0; i < g.length; i++) h[g[i]]++;
+  const total = g.length; let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * h[i];
+  let sB = 0, wB = 0, best = 0, th = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += h[t]; if (!wB) continue;
+    const wF = total - wB; if (!wF) break;
+    sB += t * h[t];
+    const mB = sB / wB, mF = (sum - sB) / wF;
+    const v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best) { best = v; th = t; }
+  }
+  return th;
+}
+function autoThreshold() {
+  if (!gray) return;
+  const t = otsu(currentGray());
+  $('thr').value = t; $('thrV').textContent = t;
+}
+
+/* ---------- Bağlantılı bileşen etiketleme (8'li komşuluk) ---------- */
+function label(mask) {
+  const lab = new Int32Array(W * H), stack = new Int32Array(W * H), comps = [];
+  let n = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (!mask[i] || lab[i]) continue;
+    n++; let sp = 0; stack[sp++] = i; lab[i] = n;
+    let area = 0, minx = W, miny = H, maxx = 0, maxy = 0, sx = 0, sy = 0;
+    while (sp) {
+      const p = stack[--sp], x = p % W, y = (p / W) | 0;
+      area++; sx += x; sy += y;
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx;
+        if (mask[q] && !lab[q]) { lab[q] = n; stack[sp++] = q; }
+      }
+    }
+    comps.push({ id: n, area, minx, miny, maxx, maxy, cx: sx / area, cy: sy / area,
+      border: minx === 0 || miny === 0 || maxx === W - 1 || maxy === H - 1 });
+  }
+  return { lab, comps };
+}
+
+/* ---------- Ana işlem hattı ---------- */
+function run() {
+  if (!gray) return;
+  const g = currentGray(), t = +$('thr').value, dark = $('dark').checked;
+  const minA = +$('minA').value, noBorder = $('border').checked, corr = $('corr').checked;
+
+  // gri tonlama görseli
+  const gc = $('gray'); gc.width = W; gc.height = H;
+  const gi = gc.getContext('2d').createImageData(W, H);
+  for (let p = 0; p < W * H; p++) { const v = g[p]; gi.data[p*4] = gi.data[p*4+1] = gi.data[p*4+2] = v; gi.data[p*4+3] = 255; }
+  gc.getContext('2d').putImageData(gi, 0, 0);
+
+  // eşikleme
+  const mask = new Uint8Array(W * H);
+  for (let p = 0; p < W * H; p++) mask[p] = dark ? (g[p] < t ? 1 : 0) : (g[p] > t ? 1 : 0);
+  const bc = $('bin'); bc.width = W; bc.height = H;
+  const bi = bc.getContext('2d').createImageData(W, H);
+  for (let p = 0; p < W * H; p++) { const v = mask[p] ? 0 : 255; bi.data[p*4] = bi.data[p*4+1] = bi.data[p*4+2] = v; bi.data[p*4+3] = 255; }
+  bc.getContext('2d').putImageData(bi, 0, 0);
+
+  // etiketleme + filtre
+  const { lab, comps } = label(mask);
+  const kept = comps.filter(c => c.area >= minA && !(noBorder && c.border));
+  const areas = kept.map(c => c.area).sort((a, b) => a - b);
+  const med = areas.length ? areas[Math.floor(areas.length / 2)] : 0;
+  let corrected = 0;
+  kept.forEach(c => { c.est = (med && c.area > 1.7 * med) ? Math.max(1, Math.round(c.area / med)) : 1; corrected += c.est; });
+
+  // sonuç görseli
+  const oc = $('out'); oc.width = W; oc.height = H;
+  const ctx = oc.getContext('2d');
+  ctx.drawImage($('src'), 0, 0);
+  const keepSet = new Set(kept.map(c => c.id));
+  const ov = ctx.getImageData(0, 0, W, H);
+  for (let p = 0; p < W * H; p++) {
+    if (lab[p] && keepSet.has(lab[p])) {
+      ov.data[p*4] = ov.data[p*4] * 0.4 + 255 * 0.6;
+      ov.data[p*4+1] = ov.data[p*4+1] * 0.4;
+      ov.data[p*4+2] = ov.data[p*4+2] * 0.4 + 255 * 0.6 * 0.3;
+    }
+  }
+  ctx.putImageData(ov, 0, 0);
+  const fs = Math.max(11, Math.round(W / 60));
+  ctx.font = `bold ${fs}px sans-serif`; ctx.textBaseline = 'bottom';
+  kept.forEach((c, i) => {
+    ctx.lineWidth = 2; ctx.strokeStyle = c.est > 1 ? '#ff9800' : '#18c07a';
+    ctx.strokeRect(c.minx - 2, c.miny - 2, c.maxx - c.minx + 4, c.maxy - c.miny + 4);
+    ctx.fillStyle = c.est > 1 ? '#ff9800' : '#18c07a';
+    ctx.fillText(c.est > 1 ? `${i + 1} (×${c.est})` : `${i + 1}`, c.minx, c.miny - 3);
+  });
+
+  // sonuç paneli
+  const exp = +$('expected').value, raw = kept.length, used = corr ? corrected : raw;
+  jsCount = used;
+  const diff = used - exp;
+  $('rExp').textContent = exp; $('rRaw').textContent = raw; $('rCor').textContent = corrected;
+  $('rDiff').textContent = (diff > 0 ? '+' : '') + diff;
+  const dec = $('rDec'); dec.textContent = diff === 0 ? 'OK' : 'NOK';
+  dec.className = diff === 0 ? 'ok' : 'nok';
+  const merged = kept.filter(c => c.est > 1).length;
+  $('rInfo').textContent = `Eşik ${t}, min. alan ${minA} px, medyan parça alanı ${med} px. ` +
+    (merged ? `${merged} bileşen medyanın 1,7 katından büyük (birleşik olabilir, turuncu). ` : '') +
+    `Karar ${corr ? 'düzeltmeli tahmine' : 'ham sayıma'} göre verildi.`;
+  $('addBtn').disabled = false;
+  updateGemDiff();
+}
+
+['thr', 'minA'].forEach(id => $(id).addEventListener('input', () => { $(id + 'V').textContent = $(id).value; run(); }));
+['dark', 'border', 'corr', 'expected'].forEach(id => $(id).addEventListener('input', run));
+$('blur').addEventListener('input', () => { autoThreshold(); run(); });
+$('otsuBtn').addEventListener('click', () => { autoThreshold(); run(); });
+
+/* ---------- Gemini ---------- */
+function resetGemini() { $('gCnt').textContent = '–'; $('gDiff').textContent = '–'; $('gAgree').textContent = '–'; $('gInfo').textContent = ''; }
+function updateGemDiff() {
+  if (gemCount == null || jsCount == null) return;
+  const d = jsCount - gemCount;
+  $('gDiff').textContent = (d > 0 ? '+' : '') + d;
+  const a = $('gAgree'); a.textContent = d === 0 ? 'Uyumlu' : 'Farklı'; a.className = d === 0 ? 'ok' : 'warn';
+}
+$('askBtn').addEventListener('click', async () => {
+  const key = $('key').value.trim(), model = $('model').value.trim();
+  if (!key) { $('gInfo').textContent = 'Önce API anahtarını gir.'; return; }
+  const btn = $('askBtn'); btn.disabled = true; $('gInfo').textContent = 'Gemini yanıtı bekleniyor…';
+  try {
+    const b64 = $('src').toDataURL('image/jpeg', 0.85).split(',')[1];
+    const prompt = 'Bu fotoğraftaki tüm mekanik kalem uçlarını (ince kurşun çubukları) tek tek say. ' +
+      'Yalnızca şu JSON biçiminde yanıt ver: {"count": <tam sayı>, "note": "<kısa not>"}';
+    const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json' } };
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+    const txt = j.candidates[0].content.parts.map(p => p.text || '').join('');
+    let cnt, note = '';
+    try { const o = JSON.parse(txt); cnt = Number(o.count); note = o.note || ''; }
+    catch { const m = txt.match(/\d+/); cnt = m ? Number(m[0]) : NaN; note = txt.slice(0, 120); }
+    if (!Number.isFinite(cnt)) throw new Error('Yanıttan sayı okunamadı: ' + txt.slice(0, 100));
+    gemCount = cnt; $('gCnt').textContent = cnt; $('gInfo').textContent = note;
+    updateGemDiff();
+  } catch (err) {
+    $('gInfo').textContent = 'Hata: ' + err.message;
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- Test tablosu ---------- */
+function ynCell(ok) { return ok == null ? '–' : (ok ? '✓' : '✗'); }
+function renderTable() {
+  const tb = $('tbl').querySelector('tbody'); tb.textContent = '';
+  rows.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    const vals = [i + 1, r.file, r.exp, r.js, ynCell(r.js === r.exp), r.gem ?? '–',
+      ynCell(r.gem == null ? null : r.gem === r.exp), r.gem == null ? '–' : (r.js === r.gem ? 'Evet' : 'Hayır')];
+    vals.forEach((v, k) => { const td = document.createElement('td'); if (k === 1) td.className = 'l'; td.textContent = v; tr.appendChild(td); });
+    const td = document.createElement('td'); const b = document.createElement('button');
+    b.className = 'sec'; b.textContent = 'Sil'; b.onclick = () => { rows.splice(i, 1); renderTable(); };
+    td.appendChild(b); tr.appendChild(td); tb.appendChild(tr);
+  });
+  const n = rows.length;
+  if (!n) { $('acc').textContent = ''; return; }
+  const jsOk = rows.filter(r => r.js === r.exp).length;
+  const gr = rows.filter(r => r.gem != null), gOk = gr.filter(r => r.gem === r.exp).length;
+  const mae = rows.reduce((s, r) => s + Math.abs(r.js - r.exp), 0) / n;
+  $('acc').textContent = `JS doğruluğu: ${jsOk}/${n} (%${(100 * jsOk / n).toFixed(0)}), ortalama mutlak hata ${mae.toFixed(2)}` +
+    (gr.length ? ` · Gemini doğruluğu: ${gOk}/${gr.length} (%${(100 * gOk / gr.length).toFixed(0)})` : '');
+}
+$('addBtn').addEventListener('click', () => {
+  if (jsCount == null) return;
+  rows.push({ file: fileName, exp: +$('expected').value, js: jsCount, gem: gemCount });
+  renderTable();
+});
+$('clrBtn').addEventListener('click', () => { rows = []; renderTable(); });
+$('csvBtn').addEventListener('click', () => {
+  const head = 'No,Dosya,Beklenen,JS,JS_dogru,Gemini,Gemini_dogru\n';
+  const body = rows.map((r, i) => [i + 1, '"' + r.file.replace(/"/g, '""') + '"', r.exp, r.js, r.js === r.exp ? 1 : 0,
+    r.gem ?? '', r.gem == null ? '' : (r.gem === r.exp ? 1 : 0)].join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + head + body], { type: 'text/csv' }));
+  a.download = 'test-tablosu.csv'; a.click();
+});
+</script>
+</body>
+</html>
